@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>مُعدِّل الكتب المصوَّرة</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<style>
+  :root{
+    --ink:#e8e3d9;
+    --ink-dim:#a89f8f;
+    --paper:#141210;
+    --paper-raised:#1c1a17;
+    --paper-line:#33302a;
+    --amber:#c98a3f;
+    --amber-dim:#8a5f2c;
+    --danger:#b8543f;
+    --radius:2px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:'Segoe UI', Tahoma, 'Noto Sans Arabic', sans-serif;
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:32px 16px 80px;
+  }
+  .wrap{width:100%;max-width:640px;}
+
+  header{
+    text-align:center;
+    margin-bottom:36px;
+    padding-bottom:24px;
+    border-bottom:1px solid var(--paper-line);
+  }
+  header .mark{
+    font-size:11px;
+    letter-spacing:3px;
+    color:var(--amber);
+    text-transform:uppercase;
+    margin-bottom:10px;
+    font-family:'Courier New', monospace;
+  }
+  header h1{
+    font-size:26px;
+    font-weight:700;
+    margin:0 0 8px;
+    color:var(--ink);
+  }
+  header p{
+    font-size:14px;
+    color:var(--ink-dim);
+    margin:0;
+    line-height:1.7;
+  }
+
+  .card{
+    background:var(--paper-raised);
+    border:1px solid var(--paper-line);
+    border-radius:var(--radius);
+    padding:24px;
+    margin-bottom:20px;
+  }
+
+  .drop{
+    border:1.5px dashed var(--paper-line);
+    border-radius:var(--radius);
+    padding:40px 20px;
+    text-align:center;
+    cursor:pointer;
+    transition:border-color .15s, background .15s;
+  }
+  .drop:hover, .drop.drag{
+    border-color:var(--amber-dim);
+    background:rgba(201,138,63,0.05);
+  }
+  .drop .icon{font-size:32px;margin-bottom:12px;opacity:.7;}
+  .drop .main{font-size:15px;color:var(--ink);margin-bottom:4px;}
+  .drop .sub{font-size:12.5px;color:var(--ink-dim);}
+  input[type=file]{display:none;}
+
+  .filerow{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    padding:14px 16px;
+    background:var(--paper);
+    border:1px solid var(--paper-line);
+    border-radius:var(--radius);
+  }
+  .filerow .name{font-size:13.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .filerow .meta{font-size:12px;color:var(--ink-dim);flex-shrink:0;}
+  .filerow .clear{
+    background:none;border:none;color:var(--ink-dim);cursor:pointer;
+    font-size:18px;line-height:1;flex-shrink:0;padding:2px 6px;
+  }
+  .filerow .clear:hover{color:var(--danger);}
+
+  .opt{
+    display:flex;
+    align-items:flex-start;
+    gap:14px;
+    padding:16px 0;
+  }
+  .opt + .opt{border-top:1px solid var(--paper-line);}
+  .opt .switch{
+    position:relative;
+    width:42px;height:24px;flex-shrink:0;margin-top:2px;
+  }
+  .opt .switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:2;}
+  .opt .track{
+    position:absolute;inset:0;
+    background:var(--paper-line);
+    border-radius:20px;
+    transition:background .15s;
+  }
+  .opt .track::after{
+    content:'';
+    position:absolute;top:3px;right:3px;
+    width:18px;height:18px;
+    background:var(--ink-dim);
+    border-radius:50%;
+    transition:transform .15s, background .15s;
+  }
+  .opt .switch input:checked + .track{background:var(--amber-dim);}
+  .opt .switch input:checked + .track::after{
+    transform:translateX(-18px);
+    background:var(--amber);
+  }
+  .opt .text{flex:1;}
+  .opt .text .t{font-size:14.5px;color:var(--ink);margin-bottom:3px;}
+  .opt .text .d{font-size:12.5px;color:var(--ink-dim);line-height:1.6;}
+
+  .previewbox{
+    margin-top:18px;
+    display:none;
+  }
+  .previewbox.show{display:block;}
+  .previewbox .label{font-size:12px;color:var(--ink-dim);margin-bottom:8px;letter-spacing:.3px;}
+  .previewbox .pages{
+    display:flex;
+    gap:10px;
+    justify-content:center;
+    background:var(--paper);
+    border:1px solid var(--paper-line);
+    border-radius:var(--radius);
+    padding:16px;
+    overflow-x:auto;
+  }
+  .previewbox canvas{
+    max-height:220px;
+    border:1px solid var(--paper-line);
+  }
+
+  button.primary{
+    width:100%;
+    padding:15px;
+    background:var(--amber);
+    color:#1a1408;
+    border:none;
+    border-radius:var(--radius);
+    font-size:15px;
+    font-weight:700;
+    cursor:pointer;
+    transition:background .15s, opacity .15s;
+    font-family:inherit;
+  }
+  button.primary:hover{background:#dba055;}
+  button.primary:disabled{opacity:.35;cursor:not-allowed;}
+
+  .progress{
+    display:none;
+    margin-top:16px;
+  }
+  .progress.show{display:block;}
+  .progress .bar-bg{
+    height:6px;
+    background:var(--paper-line);
+    border-radius:4px;
+    overflow:hidden;
+  }
+  .progress .bar{
+    height:100%;
+    width:0%;
+    background:var(--amber);
+    transition:width .2s;
+  }
+  .progress .status{
+    font-size:12.5px;
+    color:var(--ink-dim);
+    margin-top:8px;
+    text-align:center;
+  }
+
+  .result{
+    display:none;
+    text-align:center;
+    padding:28px 24px;
+  }
+  .result.show{display:block;}
+  .result .check{
+    font-size:36px;
+    color:var(--amber);
+    margin-bottom:10px;
+  }
+  .result h3{margin:0 0 6px;font-size:17px;color:var(--ink);}
+  .result p{margin:0 0 20px;font-size:13.5px;color:var(--ink-dim);}
+  a.download{
+    display:inline-block;
+    padding:13px 28px;
+    background:var(--amber);
+    color:#1a1408;
+    text-decoration:none;
+    border-radius:var(--radius);
+    font-weight:700;
+    font-size:14.5px;
+  }
+  a.download:hover{background:#dba055;}
+  .again{
+    display:block;
+    margin-top:14px;
+    background:none;border:none;
+    color:var(--ink-dim);
+    font-size:13px;
+    text-decoration:underline;
+    cursor:pointer;
+    font-family:inherit;
+  }
+
+  .note{
+    font-size:12px;
+    color:var(--ink-dim);
+    text-align:center;
+    line-height:1.8;
+    margin-top:28px;
+  }
+  .note b{color:var(--ink);}
+
+  ::-webkit-scrollbar{height:6px;}
+  ::-webkit-scrollbar-thumb{background:var(--paper-line);border-radius:4px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="mark">PDF · للقراءة الليلية</div>
+    <h1>مُعدِّل الكتب المصوَّرة</h1>
+    <p>يعالج ملفك محليًا داخل متصفحك دون رفعه لأي خادم — مناسب للكتب العربية المصوَّرة ضوئيًا.</p>
+  </header>
+
+  <div class="card" id="uploadCard">
+    <div class="drop" id="dropZone">
+      <div class="icon">📄</div>
+      <div class="main">اسحب ملف PDF هنا، أو اضغط للاختيار</div>
+      <div class="sub">لا يُرفع الملف لأي خادم — تبقى كل المعالجة على جهازك</div>
+    </div>
+    <input type="file" id="fileInput" accept="application/pdf">
+    <div class="filerow" id="fileRow" style="display:none; margin-top:14px;">
+      <span class="name" id="fileName"></span>
+      <span class="meta" id="fileMeta"></span>
+      <button class="clear" id="clearFile" title="إزالة الملف">✕</button>
+    </div>
+  </div>
+
+  <div class="card" id="optionsCard" style="display:none;">
+    <div class="opt">
+      <label class="switch">
+        <input type="checkbox" id="invertColors">
+        <span class="track"></span>
+      </label>
+      <div class="text">
+        <div class="t">عكس الألوان — خلفية سوداء وكتابة بيضاء</div>
+        <div class="d">مناسب للقراءة الليلية أو إراحة العين. يحوّل كل صفحة من صورة إلى صورتها المعكوسة.</div>
+      </div>
+    </div>
+    <div class="opt">
+      <label class="switch">
+        <input type="checkbox" id="rtlPages">
+        <span class="track"></span>
+      </label>
+      <div class="text">
+        <div class="t">ترتيب من اليمين لليسار عند عرض صفحتين معًا</div>
+        <div class="d">يعيد ترتيب الصفحات بحيث تظهر بشكل صحيح عند تفعيل نمط "صفحتين جنبًا إلى جنب" في تطبيقات القراءة. لن يظهر الترتيب صحيحًا في نمط الصفحة الواحدة.</div>
+      </div>
+    </div>
+    <div class="opt" id="coverOptRow" style="display:none;">
+      <label class="switch">
+        <input type="checkbox" id="coverStandalone" checked>
+        <span class="track"></span>
+      </label>
+      <div class="text">
+        <div class="t">الصفحة الأولى (الغلاف) تُعرض بمفردها</div>
+        <div class="d">فعّل هذا إن كانت صفحة الغلاف منفصلة قبل بدء الأزواج (الحالة الشائعة). ألغِ التفعيل إن كانت الصفحة الأولى تدخل ضمن أول زوج مباشرة دون غلاف مستقل.</div>
+      </div>
+    </div>
+
+    <div class="opt">
+      <label class="switch">
+        <input type="checkbox" id="bitonalMode" checked>
+        <span class="track"></span>
+      </label>
+      <div class="text">
+        <div class="t">تحسين خاص للنصوص الممسوحة ضوئيًا</div>
+        <div class="d">يحوّل كل صفحة إلى أبيض وأسود صريح (بلا تدرجات وسيطة) ويحفظها بصيغة بلا فقد في الجودة، فيقلّل الحجم كثيرًا مع وضوح أعلى للنص. أطفئه فقط إن كان الكتاب يحتوي صورًا أو رسومًا ملونة تريد الحفاظ على تدرجاتها.</div>
+      </div>
+    </div>
+
+    <div class="opt">
+      <div class="text" style="width:100%;">
+        <div class="t">دقة العرض</div>
+        <div class="d" style="margin-bottom:10px;">ارفعها إن كان خط الكتاب صغيرًا جدًا أو لاحظت تفاصيل غير واضحة.</div>
+        <input type="range" id="qualitySlider" min="1" max="2" step="1" value="1" style="width:100%; accent-color:#c98a3f;">
+        <div style="display:flex; justify-content:space-between; font-size:11.5px; color:var(--ink-dim); margin-top:6px;">
+          <span>قياسية</span>
+          <span id="qualityLabel">قياسية</span>
+          <span>عالية</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="previewbox" id="previewBox">
+      <div class="label">معاينة</div>
+      <div class="pages" id="previewPages"></div>
+    </div>
+
+    <div style="margin-top:22px;">
+      <button class="primary" id="processBtn">معالجة الملف وتنزيله</button>
+    </div>
+
+    <div class="progress" id="progressBox">
+      <div class="bar-bg"><div class="bar" id="progressBar"></div></div>
+      <div class="status" id="progressStatus">جارٍ التحضير…</div>
+    </div>
+  </div>
+
+  <div class="card result" id="resultCard">
+    <div class="check">✓</div>
+    <h3>تم إنشاء الملف</h3>
+    <p id="resultInfo">الملف جاهز للتنزيل على جهازك.</p>
+    <a class="download" id="downloadLink" download="">تنزيل الملف المُعدَّل</a>
+    <button class="again" id="startOver">معالجة ملف آخر</button>
+  </div>
+
+  <p class="note">
+    كل المعالجة تتم داخل متصفحك (JavaScript) — لا يُرسل الملف إلى أي خادم.<br>
+    الملفات الكبيرة (فوق ~150 صفحة مصوَّرة) قد تستغرق دقيقة أو أكثر حسب سرعة جهازك.<br>
+    احفظ هذه الصفحة (Ctrl+S أو مشاركتها كملف) لاستخدامها لاحقًا من أي جهاز دون اتصال.
+  </p>
+
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const dropZone = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+const fileRow = document.getElementById('fileRow');
+const fileName = document.getElementById('fileName');
+const fileMeta = document.getElementById('fileMeta');
+const clearFile = document.getElementById('clearFile');
+const optionsCard = document.getElementById('optionsCard');
+const invertColors = document.getElementById('invertColors');
+const rtlPages = document.getElementById('rtlPages');
+const coverOptRow = document.getElementById('coverOptRow');
+const coverStandalone = document.getElementById('coverStandalone');
+const qualitySlider = document.getElementById('qualitySlider');
+const qualityLabel = document.getElementById('qualityLabel');
+const bitonalMode = document.getElementById('bitonalMode');
+const BITONAL_THRESHOLD = 175;
+
+const QUALITY_PRESETS = {
+  1: { scale: 1.6, jpeg: 0.78, label: 'قياسية' },
+  2: { scale: 2.2, jpeg: 0.88, label: 'عالية' },
+};
+qualitySlider.addEventListener('input', () => {
+  qualityLabel.textContent = QUALITY_PRESETS[qualitySlider.value].label;
+});
+const previewBox = document.getElementById('previewBox');
+const previewPages = document.getElementById('previewPages');
+const processBtn = document.getElementById('processBtn');
+const progressBox = document.getElementById('progressBox');
+const progressBar = document.getElementById('progressBar');
+const progressStatus = document.getElementById('progressStatus');
+const resultCard = document.getElementById('resultCard');
+const uploadCard = document.getElementById('uploadCard');
+const downloadLink = document.getElementById('downloadLink');
+const startOver = document.getElementById('startOver');
+const resultInfo = document.getElementById('resultInfo');
+
+let currentFile = null;
+let currentArrayBuffer = null;
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('drag');
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', e => {
+  if (e.target.files.length) handleFile(e.target.files[0]);
+});
+
+function handleFile(file) {
+  if (file.type !== 'application/pdf') {
+    alert('الرجاء اختيار ملف PDF فقط.');
+    return;
+  }
+  currentFile = file;
+  fileName.textContent = file.name;
+  fileMeta.textContent = (file.size / 1024 / 1024).toFixed(1) + ' MB';
+  fileRow.style.display = 'flex';
+  optionsCard.style.display = 'block';
+  resultCard.classList.remove('show');
+  uploadCard.style.display = 'block';
+
+  const reader = new FileReader();
+  reader.onload = async (e) => {
+    currentArrayBuffer = e.target.result;
+    await renderPreview(currentArrayBuffer.slice(0));
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+clearFile.addEventListener('click', resetAll);
+startOver.addEventListener('click', resetAll);
+
+function resetAll() {
+  currentFile = null;
+  currentArrayBuffer = null;
+  fileInput.value = '';
+  fileRow.style.display = 'none';
+  optionsCard.style.display = 'none';
+  previewBox.classList.remove('show');
+  previewPages.innerHTML = '';
+  resultCard.classList.remove('show');
+  uploadCard.style.display = 'block';
+  invertColors.checked = false;
+  rtlPages.checked = false;
+  coverStandalone.checked = true;
+  coverOptRow.style.display = 'none';
+  bitonalMode.checked = true;
+  qualitySlider.value = 1;
+  qualityLabel.textContent = QUALITY_PRESETS[1].label;
+  progressBox.classList.remove('show');
+}
+
+async function renderPreview(buf) {
+  previewPages.innerHTML = '';
+  try {
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    const pageCount = Math.min(2, pdf.numPages);
+    for (let i = 1; i <= pageCount; i++) {
+      const page = await pdf.getPage(i);
+      const viewport = page.getViewport({ scale: 0.5 });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      previewPages.appendChild(canvas);
+    }
+    previewBox.classList.add('show');
+    updatePreviewFilter();
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+rtlPages.addEventListener('change', () => {
+  coverOptRow.style.display = rtlPages.checked ? 'flex' : 'none';
+});
+
+invertColors.addEventListener('change', updatePreviewFilter);
+function updatePreviewFilter() {
+  const canvases = previewPages.querySelectorAll('canvas');
+  canvases.forEach(c => {
+    c.style.filter = invertColors.checked ? 'invert(1)' : 'none';
+  });
+}
+
+processBtn.addEventListener('click', async () => {
+  if (!currentArrayBuffer) return;
+  processBtn.disabled = true;
+  progressBox.classList.add('show');
+  progressBar.style.width = '0%';
+  progressStatus.textContent = 'جارٍ فتح الملف…';
+
+  try {
+    const srcBuf = currentArrayBuffer.slice(0);
+    const pdf = await pdfjsLib.getDocument({ data: srcBuf }).promise;
+    const numPages = pdf.numPages;
+    const doInvert = invertColors.checked;
+    const doRtl = rtlPages.checked;
+    const useBitonal = bitonalMode.checked;
+    const preset = QUALITY_PRESETS[qualitySlider.value];
+
+    const outDoc = await PDFLib.PDFDocument.create();
+
+    // Render each page to canvas, optionally invert / bitonal, embed as image
+    const pageImages = [];
+    for (let i = 1; i <= numPages; i++) {
+      progressStatus.textContent = `جارٍ معالجة الصفحة ${i} من ${numPages}…`;
+      progressBar.style.width = Math.round((i / numPages) * 70) + '%';
+
+      const page = await pdf.getPage(i);
+      const viewport = page.getViewport({ scale: preset.scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+
+      if (useBitonal) {
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = imgData.data;
+        for (let p = 0; p < d.length; p += 4) {
+          const lum = 0.299 * d[p] + 0.587 * d[p+1] + 0.114 * d[p+2];
+          let v = lum > BITONAL_THRESHOLD ? 255 : 0;
+          if (doInvert) v = 255 - v;
+          d[p] = d[p+1] = d[p+2] = v;
+        }
+        ctx.putImageData(imgData, 0, 0);
+      } else if (doInvert) {
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = imgData.data;
+        for (let p = 0; p < d.length; p += 4) {
+          d[p] = 255 - d[p];
+          d[p+1] = 255 - d[p+1];
+          d[p+2] = 255 - d[p+2];
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      const dataUrl = useBitonal
+        ? canvas.toDataURL('image/png')
+        : canvas.toDataURL('image/jpeg', preset.jpeg);
+      pageImages.push({ dataUrl, width: viewport.width, height: viewport.height });
+
+      // free memory
+      canvas.width = 0; canvas.height = 0;
+    }
+
+    // Determine page order
+    let order = pageImages.map((_, idx) => idx);
+    if (doRtl) {
+      order = reorderForRtlSpread(order, coverStandalone.checked);
+    }
+
+    progressStatus.textContent = 'جارٍ بناء الملف النهائي…';
+    progressBar.style.width = '85%';
+
+    for (const idx of order) {
+      const imgInfo = pageImages[idx];
+      const imgBytes = dataUrlToUint8Array(imgInfo.dataUrl);
+      const embeddedImage = useBitonal
+        ? await outDoc.embedPng(imgBytes)
+        : await outDoc.embedJpg(imgBytes);
+      const pdfPage = outDoc.addPage([imgInfo.width, imgInfo.height]);
+      pdfPage.drawImage(embeddedImage, { x: 0, y: 0, width: imgInfo.width, height: imgInfo.height });
+    }
+
+    progressBar.style.width = '95%';
+    const outBytes = await outDoc.save();
+    const blob = new Blob([outBytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+
+    progressBar.style.width = '100%';
+    progressStatus.textContent = 'اكتمل.';
+
+    const baseName = currentFile.name.replace(/\.pdf$/i, '');
+    const suffix = [doInvert ? 'داكن' : null, doRtl ? 'يمين-لليسار' : null].filter(Boolean).join('-');
+    const outName = suffix ? `${baseName}-${suffix}.pdf` : `${baseName}-معدل.pdf`;
+
+    downloadLink.href = url;
+    downloadLink.download = outName;
+
+    let infoText = 'الملف جاهز للتنزيل على جهازك.';
+    if (doRtl) infoText += ' لاحظ: الترتيب مُعدّل ليناسب نمط "صفحتين جنبًا إلى جنب" تحديدًا.';
+    resultInfo.textContent = infoText;
+
+    setTimeout(() => {
+      uploadCard.style.display = 'none';
+      optionsCard.style.display = 'none';
+      resultCard.classList.add('show');
+    }, 400);
+
+  } catch (err) {
+    console.error(err);
+    progressStatus.textContent = 'حدث خطأ أثناء المعالجة. حاول مجددًا.';
+    alert('حدث خطأ أثناء معالجة الملف: ' + err.message);
+  } finally {
+    processBtn.disabled = false;
+  }
+});
+
+function dataUrlToUint8Array(dataUrl) {
+  const base64 = dataUrl.split(',')[1];
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+// Reorders pages so that a "facing pages" (two-page spread) reader
+// displays them in correct right-to-left order for Arabic books.
+// Strategy: keep page 1 (cover) alone, then swap each subsequent pair.
+function reorderForRtlSpread(order, coverIsStandalone) {
+  const result = [];
+  let start = 0;
+  if (coverIsStandalone) {
+    result.push(order[0]);
+    start = 1;
+  }
+  for (let i = start; i < order.length; i += 2) {
+    if (i + 1 < order.length) {
+      result.push(order[i + 1], order[i]);
+    } else {
+      result.push(order[i]);
+    }
+  }
+  return result;
+}
+</script>
+</body>
+</html>
