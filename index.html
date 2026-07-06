@@ -460,10 +460,30 @@ processBtn.addEventListener('click', async () => {
     const doInvert = invertColors.checked;
     const doRtl = rtlPages.checked;
 
+    progressStatus.textContent = 'جارٍ تحضير الصفحات…';
     const srcDoc = await PDFLib.PDFDocument.load(srcBuf);
     const outDoc = await PDFLib.PDFDocument.create();
     const srcPages = srcDoc.getPages();
     const numPages = srcPages.length;
+
+    // Use each page's CropBox (the actually-visible area — may be smaller than
+    // the MediaBox) so the output isn't a small page floating in an oversized
+    // canvas, and embed every page in a single batched call so shared
+    // resources (fonts, images) are copied once instead of once per page
+    // (per-page embedding was duplicating them and bloating file size).
+    const pageMeta = srcPages.map((p) => {
+      const cb = p.getCropBox();
+      const angle = ((p.getRotation().angle % 360) + 360) % 360;
+      const rotated = angle === 90 || angle === 270;
+      const outW = rotated ? cb.height : cb.width;
+      const outH = rotated ? cb.width : cb.height;
+      const translate = [1, 0, 0, 1, -cb.x, -cb.y];
+      const rotate = rotationMatrixFor(angle, cb.width, cb.height);
+      const matrix = multiplyMatrices(translate, rotate);
+      const boundingBox = { left: cb.x, bottom: cb.y, right: cb.x + cb.width, top: cb.y + cb.height };
+      return { outW, outH, matrix, boundingBox };
+    });
+    const embeddedPages = await outDoc.embedPages(srcPages, pageMeta.map(m => m.boundingBox), pageMeta.map(m => m.matrix));
 
     // Determine page order (original vector/image content is kept untouched —
     // no rasterization — so text stays crisp and file size stays close to the source)
@@ -474,18 +494,11 @@ processBtn.addEventListener('click', async () => {
 
     let done = 0;
     for (const idx of order) {
-      const srcPage = srcPages[idx];
       progressStatus.textContent = `جارٍ نسخ الصفحة ${++done} من ${numPages}…`;
       progressBar.style.width = Math.round((done / numPages) * 90) + '%';
 
-      const { width: w, height: h } = srcPage.getSize();
-      const angle = ((srcPage.getRotation().angle % 360) + 360) % 360;
-      const rotated = angle === 90 || angle === 270;
-      const outW = rotated ? h : w;
-      const outH = rotated ? w : h;
-      const matrix = rotationMatrixFor(angle, w, h);
-
-      const embeddedPage = await outDoc.embedPage(srcPage, undefined, matrix);
+      const { outW, outH } = pageMeta[idx];
+      const embeddedPage = embeddedPages[idx];
       const newPage = outDoc.addPage([outW, outH]);
 
       if (doInvert) {
@@ -540,6 +553,21 @@ processBtn.addEventListener('click', async () => {
     processBtn.disabled = false;
   }
 });
+
+// Composes two PDF transformation matrices ([a b c d e f]) so that a point
+// is transformed by m1 first, then by m2.
+function multiplyMatrices(m1, m2) {
+  const [a1, b1, c1, d1, e1, f1] = m1;
+  const [a2, b2, c2, d2, e2, f2] = m2;
+  return [
+    a1 * a2 + b1 * c2,
+    a1 * b2 + b1 * d2,
+    c1 * a2 + d1 * c2,
+    c1 * b2 + d1 * d2,
+    e1 * a2 + f1 * c2 + e2,
+    e1 * b2 + f1 * d2 + f2,
+  ];
+}
 
 // Builds the PDF content-stream transformation matrix that reproduces a
 // source page's /Rotate setting when the page is embedded (unrotated) into
