@@ -448,6 +448,216 @@ function updatePreviewFilter() {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Standard PDF security handler decryption (RC4 40/128-bit, AES-128).
+// Many freely-shared PDFs are "protected" (copy/edit restricted) with an
+// empty user password — viewable by anyone, but pdf-lib refuses to touch
+// them at all without this. Real (non-empty) passwords are supported via a
+// prompt; AES-256 (revision 5/6) is out of scope and reported clearly.
+// ---------------------------------------------------------------------------
+
+function md5(bytes) {
+  function rotl(x, c) { return (x << c) | (x >>> (32 - c)); }
+  const s = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+             5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+             4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+             6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+  const K = new Int32Array(64);
+  for (let i = 0; i < 64; i++) K[i] = (Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296)) | 0;
+
+  const origLen = bytes.length;
+  const bitLen = origLen * 8;
+  const padLen = ((origLen + 8) >>> 6 << 6) + 64 - origLen;
+  const msg = new Uint8Array(origLen + padLen);
+  msg.set(bytes);
+  msg[origLen] = 0x80;
+  const dv = new DataView(msg.buffer);
+  dv.setUint32(msg.length - 8, bitLen >>> 0, true);
+  dv.setUint32(msg.length - 4, Math.floor(bitLen / 4294967296), true);
+
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+
+  for (let chunkStart = 0; chunkStart < msg.length; chunkStart += 64) {
+    const M = new Int32Array(16);
+    for (let i = 0; i < 16; i++) M[i] = dv.getInt32(chunkStart + i * 4, true);
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      F = (F + A + K[i] + M[g]) | 0;
+      A = D; D = C; C = B;
+      B = (B + rotl(F, s[i])) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+
+  const out = new Uint8Array(16);
+  const odv = new DataView(out.buffer);
+  odv.setInt32(0, a0, true); odv.setInt32(4, b0, true);
+  odv.setInt32(8, c0, true); odv.setInt32(12, d0, true);
+  return out;
+}
+
+function rc4(key, data) {
+  const S = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) S[i] = i;
+  let j = 0;
+  for (let i = 0; i < 256; i++) {
+    j = (j + S[i] + key[i % key.length]) & 0xff;
+    const tmp = S[i]; S[i] = S[j]; S[j] = tmp;
+  }
+  const out = new Uint8Array(data.length);
+  let i = 0; j = 0;
+  for (let k = 0; k < data.length; k++) {
+    i = (i + 1) & 0xff;
+    j = (j + S[i]) & 0xff;
+    const tmp = S[i]; S[i] = S[j]; S[j] = tmp;
+    out[k] = data[k] ^ S[(S[i] + S[j]) & 0xff];
+  }
+  return out;
+}
+
+const PDF_PASSWORD_PAD = new Uint8Array([
+  0x28,0xBF,0x4E,0x5E,0x4E,0x75,0x8A,0x41,0x64,0x00,0x4E,0x56,0xFF,0xFA,0x01,0x08,
+  0x2E,0x2E,0x00,0xB6,0xD0,0x68,0x3E,0x80,0x2F,0x0C,0xA9,0xFE,0x64,0x53,0x69,0x7A,
+]);
+
+function concatBytes(...arrs) {
+  const len = arrs.reduce((n, a) => n + a.length, 0);
+  const out = new Uint8Array(len);
+  let off = 0;
+  for (const a of arrs) { out.set(a, off); off += a.length; }
+  return out;
+}
+
+function int32LE(n) {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setInt32(0, n, true);
+  return b;
+}
+
+// PDF32000 Algorithm 2: derive the file encryption key from a password.
+function computeFileKey({ password, O, P, id0, R, keyByteLen, encryptMetadata }) {
+  const padded = concatBytes(password, PDF_PASSWORD_PAD).slice(0, 32);
+  let input = concatBytes(padded, O, int32LE(P), id0);
+  if (R >= 4 && encryptMetadata === false) {
+    input = concatBytes(input, new Uint8Array([0xff, 0xff, 0xff, 0xff]));
+  }
+  let key = md5(input).slice(0, keyByteLen);
+  if (R >= 3) {
+    for (let i = 0; i < 50; i++) key = md5(key).slice(0, keyByteLen);
+  }
+  return key;
+}
+
+// PDF32000 Algorithm 1: per-object key for RC4 / AESV2 streams.
+function objectKey(fileKey, objNum, genNum, isAES) {
+  const objBytes = new Uint8Array([objNum & 0xff, (objNum >> 8) & 0xff, (objNum >> 16) & 0xff]);
+  const genBytes = new Uint8Array([genNum & 0xff, (genNum >> 8) & 0xff]);
+  let input = concatBytes(fileKey, objBytes, genBytes);
+  if (isAES) input = concatBytes(input, new Uint8Array([0x73, 0x41, 0x6c, 0x54])); // "sAlT"
+  const n = Math.min(fileKey.length + 5, 16);
+  return md5(input).slice(0, n);
+}
+
+// PDF32000 Algorithm 4 (R2) / Algorithm 5 (R>=3): compute the expected U
+// value for a candidate file key, to check whether a password is correct.
+async function computeU({ fileKey, id0, R }) {
+  if (R === 2) return rc4(fileKey, PDF_PASSWORD_PAD);
+  let enc = rc4(fileKey, md5(concatBytes(PDF_PASSWORD_PAD, id0)));
+  for (let i = 1; i <= 19; i++) {
+    const xored = new Uint8Array(fileKey.length);
+    for (let k = 0; k < fileKey.length; k++) xored[k] = fileKey[k] ^ i;
+    enc = rc4(xored, enc);
+  }
+  return enc;
+}
+
+async function decryptAesCbc(key, data) {
+  if (data.length <= 16) return new Uint8Array(0);
+  const iv = data.slice(0, 16);
+  const ciphertext = data.slice(16);
+  const cryptoKey = await crypto.subtle.importKey('raw', key, { name: 'AES-CBC' }, false, ['decrypt']);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, cryptoKey, ciphertext);
+  return new Uint8Array(plain);
+}
+
+// Decrypts a loaded (possibly encrypted) PDFDocument's streams in place.
+// No-op if the document isn't encrypted. Tries an empty password first
+// (the common case for "copy/edit restricted but freely viewable" PDFs),
+// then falls back to prompting via promptFn for a real password.
+async function decryptPdfIfNeeded(doc, promptFn) {
+  if (!doc.isEncrypted) return;
+  const context = doc.context;
+  const encDict = context.lookup(context.trailerInfo.Encrypt, PDFLib.PDFDict);
+  const filter = encDict.get(PDFLib.PDFName.of('Filter'));
+  if (!filter || filter.toString() !== '/Standard') {
+    throw new Error('هذا الملف محمي بطريقة تشفير غير مدعومة حاليًا في هذه الأداة.');
+  }
+  const V = context.lookup(encDict.get(PDFLib.PDFName.of('V')))?.asNumber?.() ?? 0;
+  const R = context.lookup(encDict.get(PDFLib.PDFName.of('R')))?.asNumber?.() ?? 2;
+  if (R >= 5) {
+    throw new Error('هذا الملف مشفّر بتقنية AES-256 الحديثة غير المدعومة حاليًا في هذه الأداة.');
+  }
+  const O = context.lookup(encDict.get(PDFLib.PDFName.of('O'))).asBytes();
+  const U = context.lookup(encDict.get(PDFLib.PDFName.of('U'))).asBytes();
+  const P = context.lookup(encDict.get(PDFLib.PDFName.of('P'))).asNumber();
+  const lengthBits = context.lookup(encDict.get(PDFLib.PDFName.of('Length')))?.asNumber?.() ?? 40;
+  const keyByteLen = lengthBits / 8;
+  const emVal = context.lookup(encDict.get(PDFLib.PDFName.of('EncryptMetadata')));
+  const encryptMetadata = emVal ? (emVal.asBoolean ? emVal.asBoolean() : true) : true;
+
+  let id0 = new Uint8Array(0);
+  if (context.trailerInfo.ID) {
+    const arr = context.lookup(context.trailerInfo.ID, PDFLib.PDFArray);
+    id0 = context.lookup(arr.get(0)).asBytes();
+  }
+
+  let useAES = false;
+  if (V === 4) {
+    const cf = context.lookupMaybe(encDict.get(PDFLib.PDFName.of('CF')), PDFLib.PDFDict);
+    const stmF = encDict.get(PDFLib.PDFName.of('StmF'));
+    if (cf && stmF && stmF.toString() !== '/Identity') {
+      const cfDict = context.lookupMaybe(cf.get(PDFLib.PDFName.of(stmF.toString().slice(1))), PDFLib.PDFDict);
+      const cfm = cfDict && cfDict.get(PDFLib.PDFName.of('CFM'));
+      useAES = cfm && cfm.toString() === '/AESV2';
+    }
+  }
+
+  let password = '';
+  let fileKey = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const passwordBytes = new TextEncoder().encode(password);
+    const candidateKey = computeFileKey({ password: passwordBytes, O, P, id0, R, keyByteLen, encryptMetadata });
+    const computedU = await computeU({ fileKey: candidateKey, id0, R });
+    const matches = R === 2
+      ? (computedU.length === U.length && computedU.every((b, i) => b === U[i]))
+      : computedU.slice(0, 16).every((b, i) => b === U[i]);
+    if (matches) { fileKey = candidateKey; break; }
+    if (attempt === 3) {
+      throw new Error('كلمة المرور غير صحيحة، تعذّرت معالجة الملف.');
+    }
+    password = promptFn();
+    if (password === null) {
+      throw new Error('تم إلغاء العملية — الملف محمي بكلمة مرور.');
+    }
+  }
+
+  const objects = context.enumerateIndirectObjects();
+  const encryptRef = context.trailerInfo.Encrypt;
+  for (const [ref, obj] of objects) {
+    if (ref === encryptRef) continue;
+    if (obj instanceof PDFLib.PDFRawStream) {
+      const objKey = objectKey(fileKey, ref.objectNumber, ref.generationNumber, useAES);
+      const contents = obj.contents instanceof Uint8Array ? obj.contents : new Uint8Array(obj.contents);
+      obj.contents = useAES ? await decryptAesCbc(objKey, contents) : rc4(objKey, contents);
+    }
+  }
+}
+
 processBtn.addEventListener('click', async () => {
   if (!currentArrayBuffer) return;
   processBtn.disabled = true;
@@ -461,7 +671,8 @@ processBtn.addEventListener('click', async () => {
     const doRtl = rtlPages.checked;
 
     progressStatus.textContent = 'جارٍ تحضير الصفحات…';
-    const srcDoc = await PDFLib.PDFDocument.load(srcBuf);
+    const srcDoc = await PDFLib.PDFDocument.load(srcBuf, { ignoreEncryption: true, updateMetadata: false });
+    await decryptPdfIfNeeded(srcDoc, () => window.prompt('هذا الملف محمي بكلمة مرور. أدخلها للمتابعة:'));
     const outDoc = await PDFLib.PDFDocument.create();
     const srcPages = srcDoc.getPages();
     const numPages = srcPages.length;
